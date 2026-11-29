@@ -27,15 +27,120 @@ const resources = [
  {title:'VALUES-OF-PHYSICAL-EDUCATION.docx',topic:'Physical education',description:'Course material about values associated with physical education.'},
  {title:'Lesson-9-Non-Numeric-Value-Representation.pdf',topic:'Non-numeric representation',description:'Lesson resource about representing values that are not numeric.'}
 ];
-const messages=document.getElementById('messages'), form=document.getElementById('chatForm'), input=document.getElementById('userInput'), welcome=document.getElementById('welcome');
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function addMessage(text,who='assistant'){const el=document.createElement('div');el.className=`message ${who}`;el.textContent=text;messages.appendChild(el);el.scrollIntoView({behavior:'smooth',block:'end');return el;}
-function renderBooks(found){const wrap=document.createElement('div');wrap.className='message assistant';wrap.textContent=`Here are ${found.length} book recommendation${found.length===1?'':'s'} for your topic:`;found.forEach(b=>{const c=document.createElement('article');c.className='book-card';c.innerHTML=`<h3>${escapeHtml(b.title)}</h3><p><b>Author:</b> ${escapeHtml(b.author)}</p><span class="pill">${escapeHtml(b.level)} · ${escapeHtml(b.category)}</span><p>${escapeHtml(b.description)}</p><p><b>Why recommended:</b> This book matches your topic and offers useful knowledge to build your understanding.</p>`;wrap.appendChild(c);});messages.appendChild(wrap);wrap.scrollIntoView({behavior:'smooth',block:'end'});}
-function renderResources(found){const wrap=document.createElement('div');wrap.className='message assistant';wrap.textContent='These course resources may help:';found.forEach(r=>{const c=document.createElement('article');c.className='resource-card';c.innerHTML=`<h3>${escapeHtml(r.title)}</h3><p><b>Topic:</b> ${escapeHtml(r.topic)}</p><p>${escapeHtml(r.description)}</p>`;wrap.appendChild(c);});messages.appendChild(wrap);wrap.scrollIntoView({behavior:'smooth',block:'end'});}
-function responseFor(q){const s=q.toLowerCase();const bookHits=books.filter(b=>(b.title+' '+b.author+' '+b.category+' '+b.description+' '+b.keywords.join(' ')).toLowerCase().split(' ').some(k=>k.length>2&&s.includes(k)));const resourceHits=resources.filter(r=>(r.title+' '+r.topic+' '+r.description).toLowerCase().split(/[^a-z0-9-]+/).some(k=>k.length>3&&s.includes(k)));
- if(/resource|course file|lesson|statistics|statistic|midterm|physical education|non.numeric|non numeric|emerging technolog/.test(s)){if(resourceHits.length){renderResources(resourceHits);return;}if(/resource|course file|lesson/.test(s)){renderResources(resources);return;}}
- if(/book|recommend|program|python|java|coding|research|writing|artificial intelligence|\bai\b|science|math|calculus|habit|fiction|fantasy|psychology/.test(s)){let picks=bookHits;if(!picks.length){picks=books.filter(b=>s.includes(b.category.toLowerCase())||b.keywords.some(k=>s.includes(k)));}if(!picks.length)picks=books.filter(b=>b.category==='Programming').slice(0,5);renderBooks(picks.slice(0,5));return;}
- addMessage('I can recommend books or help find course resources. Try asking about programming, research, writing, AI, science, math, or statistics.');}
-function submitQuery(q){q=q.trim();if(!q)return;welcome.style.display='none';addMessage(q,'user');input.value='';responseFor(q);}
-form.addEventListener('submit',e=>{e.preventDefault();submitQuery(input.value);});document.querySelectorAll('[data-prompt]').forEach(btn=>btn.addEventListener('click',()=>submitQuery(btn.dataset.prompt)));
-document.getElementById('newChat').addEventListener('click',()=>{messages.innerHTML='';welcome.style.display='block';input.value='';input.focus();});
+
+const API_URL = "https://chibi-backend-e8sy.onrender.com/api/chat";
+
+const messages = document.getElementById("messages");
+const form = document.getElementById("chatForm");
+const input = document.getElementById("userInput");
+const welcome = document.getElementById("welcome");
+
+let chatHistory = [];
+
+function addMessage(text, who = "assistant") {
+  const el = document.createElement("div");
+  el.className = `message ${who}`;
+  el.textContent = text;
+  messages.appendChild(el);
+  el.scrollIntoView({ behavior: "smooth", block: "end" });
+  return el;
+}
+
+function getLibraryContext() {
+  const bookList = books.map(book =>
+    `${book.title} | ${book.author} | ${book.level} | ${book.category} | ${book.description}`
+  ).join("\n");
+
+  const resourceList = resources.map(resource =>
+    `${resource.title} | ${resource.topic} | ${resource.description}`
+  ).join("\n");
+
+  return `
+AVAILABLE BOOK CATALOG:
+${bookList}
+
+AVAILABLE COURSE RESOURCES:
+${resourceList}
+
+Recommend books from the available catalog when appropriate.
+Do not invent books or claim to have opened course files.
+Explain why each recommended book matches the user's topic.
+`;
+}
+
+async function submitQuery(query) {
+  const q = query.trim();
+  if (!q) return;
+
+  welcome.style.display = "none";
+  addMessage(q, "user");
+  input.value = "";
+
+  const typing = addMessage("Chibi is thinking...", "assistant");
+
+  const requestHistory = [
+    ...chatHistory,
+    {
+      role: "user",
+      content: `${getLibraryContext()}\n\nUser's message: ${q}`
+    }
+  ].slice(-20);
+
+  try {
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        messages: requestHistory
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "Unable to contact Chibi.");
+    }
+
+    if (!data.reply) {
+      throw new Error("Chibi returned an empty response.");
+    }
+
+    typing.remove();
+    addMessage(data.reply);
+
+    chatHistory.push(
+      { role: "user", content: q },
+      { role: "assistant", content: data.reply }
+    );
+
+    chatHistory = chatHistory.slice(-18);
+
+  } catch (error) {
+    typing.remove();
+    addMessage(
+      "Sorry! I couldn't connect to my AI service. Please try again later."
+    );
+    console.error("Chibi connection error:", error);
+  }
+}
+
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  submitQuery(input.value);
+});
+
+document.querySelectorAll("[data-prompt]").forEach(button => {
+  button.addEventListener("click", () => {
+    submitQuery(button.dataset.prompt);
+  });
+});
+
+document.getElementById("newChat").addEventListener("click", () => {
+  chatHistory = [];
+  messages.innerHTML = "";
+  welcome.style.display = "block";
+  input.value = "";
+  input.focus();
+});
